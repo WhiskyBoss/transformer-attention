@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transformer 自注意力視覺化｜Q/K/V 與多頭注意力</title>
+<style>
+:root{--bg:#0f1420;--card:#1a2133;--card2:#222b42;--text:#e8ecf6;--muted:#9aa7c2;--accent:#ffb454;--accent2:#5ec8e6;--good:#7ee08a;--border:#33405e}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--text);line-height:1.55}
+header{padding:20px 16px 8px;max-width:1080px;margin:0 auto}
+h1{font-size:1.55rem;margin:0 0 6px}
+.sub{color:var(--muted);margin:0}
+main{max-width:1080px;margin:0 auto;padding:12px 16px 32px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px}
+.card h2{font-size:1.08rem;margin:0 0 10px}
+.card h3{font-size:.98rem;margin:14px 0 8px;color:var(--accent2)}
+.note{background:#2a2417;border:1px solid #6b5626;border-radius:10px;padding:10px 12px;font-size:.9rem}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:999px;padding:8px 14px;font-size:.95rem;cursor:pointer;min-height:40px}
+button:hover{border-color:var(--accent)}
+button.active{background:var(--accent);color:#1c1405;border-color:var(--accent);font-weight:700}
+input[type=text]{flex:1;min-width:180px;background:#101728;color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:1rem}
+label{font-size:.92rem;color:var(--muted)}
+input[type=range]{accent-color:var(--accent);width:150px;max-width:55vw}
+.tokens{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}
+.token{background:var(--card2);border:2px solid var(--border);border-radius:12px;padding:8px 12px;text-align:center;cursor:pointer;min-width:56px}
+.token small{display:block;color:var(--muted);font-size:.72rem}
+.token.sel{border-color:var(--accent);background:#3a2f18}
+.token .w{display:block;font-size:.78rem;color:var(--accent2);font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto;padding-bottom:4px}
+table.heat{border-collapse:separate;border-spacing:3px;margin:0 auto}
+table.heat th{font-size:.8rem;color:var(--muted);font-weight:600;padding:2px 4px;white-space:nowrap}
+table.heat td{width:52px;height:40px;text-align:center;border-radius:7px;font-size:.78rem;font-variant-numeric:tabular-nums;cursor:pointer;color:#eef3ff;text-shadow:0 1px 2px rgba(0,0,0,.7)}
+table.heat td.masked{background:#141a29!important;color:#55617c;cursor:default;text-shadow:none}
+.heads{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+.mini{display:grid;gap:2px}
+.mini div{height:22px;border-radius:4px;font-size:.62rem;display:flex;align-items:center;justify-content:center;color:#eef3ff;text-shadow:0 1px 2px rgba(0,0,0,.7);font-variant-numeric:tabular-nums}
+.bar-row{display:grid;grid-template-columns:84px 1fr 62px;gap:8px;align-items:center;margin:5px 0;font-size:.92rem}
+.bar-track{background:#101728;border-radius:999px;height:16px;overflow:hidden}
+.bar-fill{height:100%;background:linear-gradient(90deg,var(--accent2),var(--accent));border-radius:999px;transition:width .25s}
+.num{font-variant-numeric:tabular-nums;text-align:right}
+.vec{display:flex;flex-wrap:wrap;gap:4px}
+.vec span{background:#101728;border:1px solid var(--border);border-radius:6px;padding:2px 6px;font-size:.76rem;font-variant-numeric:tabular-nums}
+.pe{display:grid;gap:2px;min-width:520px}
+.pe div{height:16px;border-radius:3px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:.85rem}
+.formula{background:#101728;border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-family:ui-monospace,monospace;font-size:.9rem;overflow-x:auto;white-space:nowrap}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.stat{background:var(--card2);border-radius:10px;padding:10px;text-align:center}
+.stat b{display:block;font-size:1.15rem;color:var(--accent)}
+.stat span{color:var(--muted);font-size:.82rem}
+footer{max-width:1080px;margin:0 auto;padding:0 16px 36px;color:var(--muted);font-size:.88rem}
+@media(min-width:760px){h1{font-size:2rem}table.heat td{width:62px}}
+</style>
+</head>
+<body>
+<header>
+<h1>🧠 Transformer 自注意力視覺化</h1>
+<p class="sub">親手拆開 self-attention：token embedding → Q / K / V 投影 → scaled dot-product → softmax → 加權總和，還有多頭注意力與位置編碼。</p>
+</header>
+<main>
+<section class="card">
+<div class="note"><strong>誠實標示：</strong>這裡的 embedding 與 W<sup>Q</sup>／W<sup>K</sup>／W<sup>V</sup> 權重是<strong>玩具規模的示範值</strong>（固定種子產生的隨機向量，加上詞性類別向量），<strong>不是</strong>訓練過的語言模型，所以注意力圖案只用來示範運算流程，不代表真實語意理解。數學本身（矩陣乘法、softmax、縮放）則是真實計算。</div>
+<h2 style="margin-top:16px">1️⃣ 選一句話（點任一 token 看它「注意」誰）</h2>
+<div class="row" id="presetRow"></div>
+<div class="row" style="margin-top:10px">
+<input type="text" id="customInput" placeholder="自訂句子：用空白分隔 token，例如：我 喜歡 喝 咖啡" aria-label="自訂句子">
+<button id="customBtn">套用</button>
+</div>
+<div class="tokens" id="tokenRow"></div>
+<p class="sub" id="selInfo"></p>
+</section>
+
+<section class="card">
+<h2>2️⃣ 控制項</h2>
+<div class="row">
+<label>注意力頭 <span id="headVal"></span></label>
+<span id="headRow" class="row"></span>
+</div>
+<div class="row" style="margin-top:10px">
+<label for="tempRange">溫度 temperature：<b id="tempVal"></b></label>
+<input type="range" id="tempRange" min="0.2" max="3" step="0.05" value="1">
+<span class="sub">低溫 → 分布更尖銳；高溫 → 更平均</span>
+</div>
+<div class="row" style="margin-top:10px">
+<button id="peToggle" class="active">位置編碼：開</button>
+<button id="maskToggle">因果遮罩（causal mask）：關</button>
+<button id="seedBtn">🎲 換一組隨機權重</button>
+</div>
+<div class="formula" style="margin-top:12px">Attention(Q,K,V) = softmax( Q·Kᵀ / (√d<sub>k</sub> · T) ) · V　　d<sub>model</sub>=16，4 個頭，每頭 d<sub>k</sub>=4</div>
+</section>
+
+<section class="card">
+<h2>3️⃣ 注意力熱力圖（列 = 查詢 token，欄 = 被注意的 token）</h2>
+<div class="scroll"><table class="heat" id="heatTable" aria-label="注意力熱力圖"></table></div>
+<div class="legend"><span>顏色越亮 = 權重越大</span><span>每一列總和 = 1（softmax）</span><span id="maskNote"></span></div>
+<h3 id="distTitle">所選 token 的注意力分布</h3>
+<div id="distBars"></div>
+<div class="stats" style="margin-top:12px">
+<div class="stat"><b id="stEntropy">–</b><span>分布熵（nats）</span></div>
+<div class="stat"><b id="stTop">–</b><span>最注意的 token</span></div>
+<div class="stat"><b id="stRowSum">–</b><span>該列權重總和</span></div>
+<div class="stat"><b id="stParams">–</b><span>投影矩陣參數數</span></div>
+</div>
+</section>
+
+<section class="card">
+<h2>4️⃣ 四個注意力頭一次看</h2>
+<p class="sub">每個頭有自己的 W<sup>Q</sup>／W<sup>K</sup>／W<sup>V</sup>，所以「看事情的角度」不同。點上方頭編號可放大檢視。</p>
+<div class="heads" id="headsGrid"></div>
+</section>
+
+<section class="card">
+<h2>5️⃣ 所選 token 的 Q / K / V 向量（目前的頭）</h2>
+<h3>Q（query：我在找什麼）</h3><div class="vec" id="qVec"></div>
+<h3>K（key：我提供什麼線索）</h3><div class="vec" id="kVec"></div>
+<h3>V（value：被注意時傳出的內容）</h3><div class="vec" id="vVec"></div>
+<h3>輸出向量 = Σ 權重 × V（此頭）</h3><div class="vec" id="outVec"></div>
+<h3>多頭合併輸出（concat 4 頭 → W<sup>O</sup>，16 維）</h3><div class="vec" id="mhaVec"></div>
+</section>
+
+<section class="card">
+<h2>6️⃣ 位置編碼（sinusoidal positional encoding）</h2>
+<p class="sub">Transformer 本身不知道詞序，所以把 sin／cos 波形加到 embedding 上：PE(pos,2i)=sin(pos/10000<sup>2i/d</sup>)，PE(pos,2i+1)=cos(…)。下圖每列是一個位置、每欄是一個維度（藍 = −1，橘 = +1）。關閉上方「位置編碼」再比較熱力圖的變化。</p>
+<div class="scroll"><div class="pe" id="peGrid"></div></div>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本頁為教育／示範用途的簡化模型。Embedding 與投影權重為固定種子的玩具數值，未經任何訓練，注意力權重不代表真實語言模型的語意判斷；真實 Transformer 還包含殘差連接、LayerNorm、前饋網路與多層堆疊等本頁未呈現的元件。請勿將本頁結果用於任何正式分析或決策。</p>
+</footer>
+<script>
+(function(){
+'use strict';
+var D_MODEL=16, N_HEADS=4, D_K=D_MODEL/N_HEADS;
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function hashStr(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+function randn(rng){var u=0,v=0;while(!u)u=rng();while(!v)v=rng();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+function softmax(xs){
+  var m=-Infinity,i;for(i=0;i<xs.length;i++)if(xs[i]>m)m=xs[i];
+  var ex=xs.map(function(x){return Math.exp(x-m);});
+  var s=ex.reduce(function(a,b){return a+b;},0);
+  return ex.map(function(x){return x/s;});
+}
+function dot(a,b){var s=0;for(var i=0;i<a.length;i++)s+=a[i]*b[i];return s;}
+function matVec(M,v){return M.map(function(row){return dot(row,v);});} // M: [out][in]
+function positionalEncoding(pos,d){
+  var pe=new Array(d);
+  for(var i=0;i<d;i++){
+    var angle=pos/Math.pow(10000,Math.floor(i/2)*2/d);
+    pe[i]=(i%2===0)?Math.sin(angle):Math.cos(angle);
+  }
+  return pe;
+}
+// 詞性類別向量：同類別 token 共享一個方向，讓玩具注意力出現可讀的圖案
+var CATEGORIES=['名詞','動詞','形容詞','功能詞','代名詞','其他'];
+function categoryVector(cat){
+  var rng=mulberry32(hashStr('cat:'+cat));
+  var v=[];for(var i=0;i<D_MODEL;i++)v.push(randn(rng)*0.55);
+  return v;
+}
+function embedToken(token,cat){
+  var rng=mulberry32(hashStr('tok:'+token));
+  var cv=categoryVector(cat||'其他');
+  var v=[];for(var i=0;i<D_MODEL;i++)v.push(randn(rng)*0.45+cv[i]);
+  return v;
+}
+function makeWeights(seed){
+  var rng=mulberry32(seed);
+  function mat(rows,cols,scale){var M=[];for(var r=0;r<rows;r++){var row=[];for(var c=0;c<cols;c++)row.push(randn(rng)*scale);M.push(row);}return M;}
+  var heads=[];
+  for(var h=0;h<N_HEADS;h++){
+    heads.push({Wq:mat(D_K,D_MODEL,0.28),Wk:mat(D_K,D_MODEL,0.28),Wv:mat(D_K,D_MODEL,0.28)});
+  }
+  return {heads:heads,Wo:mat(D_MODEL,D_MODEL,0.18)};
+}
+// 核心：scaled dot-product attention。Q,K,V 為 [seq][d_k]，回傳 {scores, weights, output}
+function scaledDotProductAttention(Q,K,V,temperature,causal){
+  var T=temperature||1, dk=Q[0].length, scale=Math.sqrt(dk)*T;
+  var scores=[],weights=[],output=[];
+  for(var i=0;i<Q.length;i++){
+    var row=[];
+    for(var j=0;j<K.length;j++){
+      row.push((causal&&j>i)?-Infinity:dot(Q[i],K[j])/scale);
+    }
+    scores.push(row.slice());
+    var w=softmax(row);
+    weights.push(w);
+    var out=new Array(V[0].length).fill(0);
+    for(var j2=0;j2<V.length;j2++)for(var d=0;d<out.length;d++)out[d]+=w[j2]*V[j2][d];
+    output.push(out);
+  }
+  return {scores:scores,weights:weights,output:output};
+}
+var PRESETS=[
+ {name:'貓與鳥',tokens:[['貓','名詞'],['坐在','動詞'],['墊子','名詞'],['上','功能詞'],['看著','動詞'],['窗外','名詞'],['的','功能詞'],['鳥','名詞']]},
+ {name:'我愛咖啡',tokens:[['我','代名詞'],['很','功能詞'],['喜歡','動詞'],['喝','動詞'],['香濃','形容詞'],['的','功能詞'],['咖啡','名詞']]},
+ {name:'The cat sat',tokens:[['The','功能詞'],['cat','名詞'],['sat','動詞'],['on','功能詞'],['the','功能詞'],['warm','形容詞'],['mat','名詞']]},
+ {name:'機器學習',tokens:[['機器','名詞'],['學習','動詞'],['需要','動詞'],['大量','形容詞'],['資料','名詞'],['與','功能詞'],['運算','名詞']]}
+];
+var state={
+  preset:0,tokens:PRESETS[0].tokens.map(function(t){return t[0];}),
+  cats:PRESETS[0].tokens.map(function(t){return t[1];}),
+  head:0,temperature:1,usePE:true,causal:false,selected:0,seed:42,
+  weights:makeWeights(42),result:null
+};
+function computeAttention(tokens,cats,opts){
+  opts=opts||{};
+  var W=opts.weights||state.weights;
+  var T=opts.temperature!=null?opts.temperature:state.temperature;
+  var usePE=opts.usePE!=null?opts.usePE:state.usePE;
+  var causal=opts.causal!=null?opts.causal:state.causal;
+  var X=tokens.map(function(tok,i){
+    var e=embedToken(tok,(cats&&cats[i])||'其他');
+    if(usePE){var pe=positionalEncoding(i,D_MODEL);e=e.map(function(x,d){return x+pe[d]*0.6;});}
+    return e;
+  });
+  var headResults=W.heads.map(function(h){
+    var Q=X.map(function(x){return matVec(h.Wq,x);});
+    var K=X.map(function(x){return matVec(h.Wk,x);});
+    var V=X.map(function(x){return matVec(h.Wv,x);});
+    var att=scaledDotProductAttention(Q,K,V,T,causal);
+    return {Q:Q,K:K,V:V,scores:att.scores,weights:att.weights,output:att.output};
+  });
+  // 多頭合併：concat 各頭輸出 → Wo
+  var mha=X.map(function(_,i){
+    var concat=[];
+    headResults.forEach(function(hr){concat=concat.concat(hr.output[i]);});
+    return matVec(W.Wo,concat);
+  });
+  return {X:X,heads:headResults,mha:mha};
+}
+function entropy(p){return -p.reduce(function(s,x){return x>0?s+x*Math.log(x):s;},0);}
+function recompute(){state.result=computeAttention(state.tokens,state.cats);render();}
+// ---------- UI ----------
+function $(id){return document.getElementById(id);}
+function colorFor(w){ // 0..1 → 深藍到亮橘
+  var t=Math.pow(Math.min(1,w),0.55);
+  var r=Math.round(24+(255-24)*t),g=Math.round(34+(160-34)*t),b=Math.round(64+(60-64)*t);
+  return 'rgb('+r+','+g+','+b+')';
+}
+function fmt(x){return (x>=0?'+':'')+x.toFixed(2);}
+function renderVec(el,v){el.innerHTML=v.map(function(x){return '<span>'+fmt(x)+'</span>';}).join('');}
+function render(){
+  var res=state.result,hr=res.heads[state.head],n=state.tokens.length;
+  if(state.selected>=n)state.selected=0;
+  // presets
+  $('presetRow').innerHTML='';
+  PRESETS.forEach(function(p,i){
+    var b=document.createElement('button');b.textContent=p.name;
+    if(i===state.preset)b.className='active';
+    b.onclick=function(){setPreset(i);};
+    $('presetRow').appendChild(b);
+  });
+  // tokens
+  var tr=$('tokenRow');tr.innerHTML='';
+  state.tokens.forEach(function(tok,i){
+    var div=document.createElement('div');
+    div.className='token'+(i===state.selected?' sel':'');
+    div.innerHTML='<b></b><small></small><span class="w"></span>';
+    div.querySelector('b').textContent=tok;
+    div.querySelector('small').textContent=(state.cats[i]||'其他')+' · pos '+i;
+    div.querySelector('.w').textContent='權重 '+(hr.weights[state.selected][i]*100).toFixed(1)+'%';
+    div.onclick=function(){selectToken(i);};
+    tr.appendChild(div);
+  });
+  $('selInfo').textContent='目前查詢 token：「'+state.tokens[state.selected]+'」（位置 '+state.selected+'），使用第 '+(state.head+1)+' 個頭。點其他 token 切換查詢者。';
+  // head buttons
+  var hb=$('headRow');hb.innerHTML='';
+  for(var h=0;h<N_HEADS;h++){(function(h){
+    var b=document.createElement('button');b.textContent='頭 '+(h+1);
+    if(h===state.head)b.className='active';
+    b.onclick=function(){setHead(h);};
+    hb.appendChild(b);
+  })(h);}
+  $('headVal').textContent='（共 '+N_HEADS+' 頭）';
+  $('tempVal').textContent=state.temperature.toFixed(2);
+  $('peToggle').textContent='位置編碼：'+(state.usePE?'開':'關');
+  $('peToggle').className=state.usePE?'active':'';
+  $('maskToggle').textContent='因果遮罩（causal mask）：'+(state.causal?'開':'關');
+  $('maskToggle').className=state.causal?'active':'';
+  $('maskNote').textContent=state.causal?'因果遮罩開啟：每個 token 只能注意自己與之前的 token（GPT 式）。':'';
+  // heatmap
+  var table=$('heatTable');table.innerHTML='';
+  var thead=document.createElement('tr');
+  thead.innerHTML='<th>查詢＼被注意</th>'+state.tokens.map(function(t){return '<th></th>';}).join('');
+  Array.prototype.forEach.call(thead.querySelectorAll('th'),function(th,i){if(i>0)th.textContent=state.tokens[i-1];});
+  table.appendChild(thead);
+  hr.weights.forEach(function(row,i){
+    var tr2=document.createElement('tr');
+    var th=document.createElement('th');th.textContent=state.tokens[i];tr2.appendChild(th);
+    row.forEach(function(w,j){
+      var td=document.createElement('td');
+      if(state.causal&&j>i){td.className='masked';td.textContent='✕';}
+      else{td.style.background=colorFor(w);td.textContent=(w*100).toFixed(0)+'%';}
+      td.title=state.tokens[i]+' → '+state.tokens[j]+'：'+(w*100).toFixed(2)+'%';
+      td.onclick=function(){selectToken(i);};
+      tr2.appendChild(td);
+    });
+    table.appendChild(tr2);
+  });
+  // distribution bars
+  $('distTitle').textContent='「'+state.tokens[state.selected]+'」的注意力分布（頭 '+(state.head+1)+'，溫度 '+state.temperature.toFixed(2)+'）';
+  var dist=hr.weights[state.selected];
+  $('distBars').innerHTML='';
+  dist.forEach(function(w,j){
+    var row=document.createElement('div');row.className='bar-row';
+    row.innerHTML='<span></span><div class="bar-track"><div class="bar-fill"></div></div><span class="num"></span>';
+    row.children[0].textContent=state.tokens[j];
+    row.querySelector('.bar-fill').style.width=(w*100).toFixed(1)+'%';
+    row.children[2].textContent=(w*100).toFixed(1)+'%';
+    $('distBars').appendChild(row);
+  });
+  var topJ=dist.indexOf(Math.max.apply(null,dist));
+  $('stEntropy').textContent=entropy(dist).toFixed(3);
+  $('stTop').textContent=state.tokens[topJ];
+  $('stRowSum').textContent=dist.reduce(function(a,b){return a+b;},0).toFixed(6);
+  var params=N_HEADS*3*D_K*D_MODEL+D_MODEL*D_MODEL;
+  $('stParams').textContent=params;
+  // all heads mini
+  var hg=$('headsGrid');hg.innerHTML='';
+  res.heads.forEach(function(hres,hi){
+    var box=document.createElement('div');
+    var title=document.createElement('h3');title.textContent='頭 '+(hi+1)+(hi===state.head?'（檢視中）':'');
+    box.appendChild(title);
+    var grid=document.createElement('div');grid.className='mini';
+    grid.style.gridTemplateColumns='repeat('+n+',1fr)';
+    hres.weights.forEach(function(row,i){row.forEach(function(w,j){
+      var c=document.createElement('div');
+      if(state.causal&&j>i){c.style.background='#141a29';c.textContent='✕';}
+      else{c.style.background=colorFor(w);c.textContent=(w*100).toFixed(0);}
+      c.title=state.tokens[i]+' → '+state.tokens[j]+' '+(w*100).toFixed(1)+'%';
+      grid.appendChild(c);
+    });});
+    box.appendChild(grid);hg.appendChild(box);
+  });
+  // vectors
+  renderVec($('qVec'),hr.Q[state.selected]);
+  renderVec($('kVec'),hr.K[state.selected]);
+  renderVec($('vVec'),hr.V[state.selected]);
+  renderVec($('outVec'),hr.output[state.selected]);
+  renderVec($('mhaVec'),res.mha[state.selected]);
+  // PE grid
+  var pe=$('peGrid');pe.innerHTML='';
+  pe.style.gridTemplateColumns='repeat('+D_MODEL+',1fr)';
+  for(var pos=0;pos<n;pos++){
+    positionalEncoding(pos,D_MODEL).forEach(function(x){
+      var c=document.createElement('div');
+      var t=(x+1)/2;
+      c.style.background='rgb('+Math.round(40+215*t)+','+Math.round(70+90*t)+','+Math.round(200-140*t)+')';
+      c.title='pos '+pos+' 值 '+x.toFixed(3);
+      pe.appendChild(c);
+    });
+  }
+}
+function setPreset(i){
+  state.preset=i;
+  state.tokens=PRESETS[i].tokens.map(function(t){return t[0];});
+  state.cats=PRESETS[i].tokens.map(function(t){return t[1];});
+  state.selected=0;recompute();
+}
+function setCustomSentence(text){
+  var toks=String(text||'').trim().split(/\s+/).filter(Boolean).slice(0,12);
+  if(toks.length<2)return false;
+  state.preset=-1;state.tokens=toks;
+  state.cats=toks.map(function(){return '其他';});
+  state.selected=0;recompute();return true;
+}
+function selectToken(i){if(i>=0&&i<state.tokens.length){state.selected=i;render();}}
+function setHead(h){if(h>=0&&h<N_HEADS){state.head=h;render();}}
+function setTemperature(t){state.temperature=Math.min(3,Math.max(0.2,t));recompute();}
+function setUsePE(v){state.usePE=!!v;recompute();}
+function setCausal(v){state.causal=!!v;recompute();}
+function reseed(seed){state.seed=seed;state.weights=makeWeights(seed);recompute();}
+$('customBtn').onclick=function(){if(!setCustomSentence($('customInput').value))alert('請輸入至少 2 個以空白分隔的 token（最多 12 個）。');};
+$('tempRange').oninput=function(){setTemperature(parseFloat(this.value));};
+$('peToggle').onclick=function(){setUsePE(!state.usePE);};
+$('maskToggle').onclick=function(){setCausal(!state.causal);};
+$('seedBtn').onclick=function(){reseed(Math.floor(Math.random()*1e9));};
+recompute();
+window.__app={
+  D_MODEL:D_MODEL,N_HEADS:N_HEADS,D_K:D_K,PRESETS:PRESETS,CATEGORIES:CATEGORIES,
+  mulberry32:mulberry32,hashStr:hashStr,softmax:softmax,dot:dot,matVec:matVec,
+  positionalEncoding:positionalEncoding,embedToken:embedToken,categoryVector:categoryVector,
+  makeWeights:makeWeights,scaledDotProductAttention:scaledDotProductAttention,
+  computeAttention:computeAttention,entropy:entropy,state:state,
+  setPreset:setPreset,setCustomSentence:setCustomSentence,selectToken:selectToken,
+  setHead:setHead,setTemperature:setTemperature,setUsePE:setUsePE,setCausal:setCausal,reseed:reseed
+};
+})();
+</script>
+</body>
+</html>
